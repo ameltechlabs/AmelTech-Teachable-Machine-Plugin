@@ -1,0 +1,36 @@
+#######################################
+# Syntax Coloring Map For AmelTech teachable machine plugin
+#######################################
+
+#######################################
+# Datatypes (KEYWORD1)
+#######################################
+AmelTechTeachableMachine	KEYWORD1
+AmelTechTMCallback	KEYWORD1
+
+#######################################
+# Methods and Functions (KEYWORD2)
+#######################################
+begin	KEYWORD2
+beginAP	KEYWORD2
+beginHybrid	KEYWORD2
+handle	KEYWORD2
+setTeachableMachineURL	KEYWORD2
+getTeachableMachineURL	KEYWORD2
+setFlashEnabled	KEYWORD2
+setFlashBrightness	KEYWORD2
+setFrameSize	KEYWORD2
+setJpegQuality	KEYWORD2
+setCpuFrequency	KEYWORD2
+setCaptureCooldown	KEYWORD2
+setResultCallback	KEYWORD2
+triggerCapture	KEYWORD2
+isClientConnected	KEYWORD2
+isBusy	KEYWORD2
+getLastClass	KEYWORD2
+getLastConfidence	KEYWORD2
+
+#######################################
+# Constants (LITERAL1)
+#######################################
+AMELTECH_TM_VERSION	LITERAL1
