@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AmelTech Vision AI | Teachable Machine Plugin v2.0.0</title>
+    <link rel="stylesheet" href="/style.css?v=2.0.0">
+    <script defer src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+    <script defer src="/script.js?v=2.0.0"></script>
+</head>
+<body>
+    <div class="app-container">
+        <header>
+            <div class="logo">
+                <div class="logo-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M2 12h2M6 8v8M10 4v16M14 7v10M18 10v4M22 12h-2"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1>Vision AI <span class="badge-pro">ESP32-CAM v2</span></h1>
+                    <p class="subtitle">ameltech.com/teachablemachine.plugin</p>
+                </div>
+            </div>
+            <button id="settings-btn" class="icon-btn" title="Settings" aria-label="Open Settings">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="3"/>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                </svg>
+            </button>
+        </header>
+
+        <div class="status-bar">
+            <div class="status-pill">
+                <span class="dot" id="status-dot"></span>
+                <span id="status-text">Connecting to ESP32-CAM...</span>
+            </div>
+            <div class="status-tags">
+                <span class="sync-tag" id="model-tag">Model Idle</span>
+                <span class="sync-tag" id="serial-sync-tag">Serial Ready</span>
+            </div>
+        </div>
+
+        <div id="settings-panel" class="settings-panel hidden">
+            <div class="settings-content">
+                <h3>Configuration &amp; Hardware Sync</h3>
+
+                <div class="input-group row-group">
+                    <label for="auto-audio-toggle">Auto-Play Audio (English)</label>
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="auto-audio-toggle">
+                        <span class="slider"></span>
+                    </label>
+                </div>
+
+                <div class="input-group row-group">
+                    <label for="flash-toggle">Soft-PWM Flash Pulse (Low-Heat)</label>
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="flash-toggle">
+                        <span class="slider"></span>
+                    </label>
+                </div>
+
+                <div class="input-group">
+                    <label for="flash-level-input">Flash PWM Brightness: <strong id="flash-level-val">45%</strong></label>
+                    <input type="range" id="flash-level-input" min="15" max="100" step="5" value="45">
+                </div>
+
+                <div class="input-group">
+                    <label for="tm-url-input">Teachable Machine Model URL</label>
+                    <input type="url" id="tm-url-input" placeholder="https://teachablemachine.withgoogle.com/models/...">
+                </div>
+
+                <button id="save-settings-btn" class="primary-btn small full-width">
+                    <span class="btn-label">Save &amp; Sync to ESP32-CAM</span>
+                </button>
+                <p id="settings-status" class="status-msg"></p>
+            </div>
+        </div>
+
+        <main>
+            <button id="capture-btn" class="primary-btn full-width">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                    <circle cx="12" cy="13" r="4"/>
+                </svg>
+                <span class="btn-label" id="capture-btn-label">Capture from ESP32-CAM &amp; Analyze</span>
+            </button>
+
+            <div class="upload-section" id="drop-zone">
+                <input type="file" id="file-input" accept="image/*" hidden>
+                <div class="upload-content">
+                    <svg class="upload-icon" viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                        <circle cx="8.5" cy="8.5" r="1.5"/>
+                        <polyline points="21 15 16 10 5 21"/>
+                    </svg>
+                    <p>Or Click / Drop Local Image</p>
+                    <span class="hint-text">Also supports typing <code>image</code> in Arduino Serial Monitor</span>
+                </div>
+            </div>
+
+            <div id="preview-container" class="preview-container hidden">
+                <div class="image-wrapper">
+                    <img id="image-preview" src="" alt="Captured ESP32-CAM Frame">
+                    <button id="remove-img-btn" class="icon-btn remove-btn" title="Clear image" aria-label="Clear image">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                        </svg>
+                    </button>
+                    <div id="badge-container" class="badge-container"></div>
+                </div>
+
+                <button id="detect-btn" class="primary-btn full-width">
+                    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                    </svg>
+                    <span class="btn-label" id="detect-btn-label">Analyze Image</span>
+                </button>
+            </div>
+
+            <div id="result-container" class="result-container hidden">
+                <div class="result-header">
+                    <div>
+                        <h2 id="result-title">Classification Result</h2>
+                        <span id="perf-metrics" class="perf-metrics"></span>
+                    </div>
+                    <div class="header-right">
+                        <span id="loading-spinner" class="spinner hidden"></span>
+                        <div id="audio-controls" class="audio-controls hidden">
+                            <button id="stop-btn" class="icon-btn small-btn" title="Stop Audio" aria-label="Stop Audio">
+                                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                                    <rect x="6" y="6" width="12" height="12" rx="2"/>
+                                </svg>
+                            </button>
+                            <button id="play-btn" class="icon-btn small-btn active-audio" title="Play Audio" aria-label="Play Audio">
+                                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                <div id="result-content" class="result-body"></div>
+            </div>
+
+            <div id="history-container" class="history-container hidden">
+                <div class="history-header">
+                    <span>Recent Detections</span>
+                    <button id="clear-history-btn" class="text-btn" type="button">Clear</button>
+                </div>
+                <ul id="history-list" class="history-list"></ul>
+            </div>
+        </main>
+
+        <footer class="app-footer">
+            <span id="hw-telemetry">AmelTech Labs &bull; Low-Heat Engine v2.0.0</span>
+        </footer>
+    </div>
+</body>
+</html>
