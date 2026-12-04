@@ -1,14 +1,25 @@
 # AmelTech Teachable Machine Plugin (AI Thinker ESP32-CAM)
 
-[![Version](https://img.shields.io/badge/Version-v2.0.0-a855f7.svg)](#what-is-new-in-v200)
+[![Version](https://img.shields.io/badge/Version-v2.2.0-a855f7.svg)](#what-is-new-in-v220)
 [![Platform](https://img.shields.io/badge/Platform-AI%20Thinker%20ESP32--CAM-6366f1.svg)](#hardware-setup--flashing)
-[![ESP32 Core](https://img.shields.io/badge/ESP32%20Core-2.x%20%26%203.x%20Ready-10b981.svg)](#arduino-ide-board-settings)
+[![ESP32 Core](https://img.shields.io/badge/ESP32%20Core-3.3.6%20build-10b981.svg)](#arduino-ide-board-settings)
 [![Dependencies](https://img.shields.io/badge/External%20Dependencies-Zero-0ea5e9.svg)](#thermal--performance-architecture)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-A **low-heat, zero-overlap, high-accuracy** Arduino library that connects the **AI Thinker ESP32-CAM** to **Google Teachable Machine** with zero external library dependencies.
+An Arduino library that connects the **AI Thinker ESP32-CAM** to **Google Teachable Machine** with **zero external library dependencies**.
 
-Trigger captures by typing **`image`** in the **Arduino Serial Monitor**, clicking **Capture from ESP32-CAM & Analyze** on the built-in dark web UI, or wiring a physical button/sensor. TensorFlow.js runs locally in your browser on a precision **224×224 center-cropped** frame and delivers synchronized real-time predictions to **both the Website and the Arduino Serial Monitor**.
+Trigger captures by typing **`image`** in the **Arduino Serial Monitor**, clicking **Capture from ESP32-CAM & Analyze** on the built-in dark web UI, or wiring a physical button/sensor. TensorFlow.js runs in your browser on a precision **224×224 center-cropped** frame and delivers synchronized predictions to **both the Website and the Arduino Serial Monitor**.
+
+---
+
+## What Is New in v2.2.0
+
+- A Serial or button request stays available through camera cooldown and failed transfers. The board accepts one matching capture and uses its trigger ID to match the result. Unrelated uploads can still report results independently.
+- The board expires an unclaimed trigger after 60 seconds. Once it sends the frame it gives the browser another 60 seconds to return the result. Custom Serial clients must echo the capture's `tid` when posting to `/api/result`. Reload open browser tabs after flashing.
+- The browser shares model loads for a URL, discards obsolete loads after settings change, rejects corrupt images and invalid scores, and flags unconfirmed result delivery. Network timeouts include the response body.
+- The firmware preserves the board's brownout detector settings. Flash PWM uses a dedicated channel, and the button example triggers once per press.
+- The web UI requests TensorFlow.js 1.3.1 and Teachable Machine Image 0.8.3. The browser needs access to both scripts and the exported image model. An isolated ESP32 access point alone cannot supply those external files.
+- For an accuracy comparison, classify the same labeled images with the same model on both releases. Compare correct predictions per class. The displayed percentage is the model score for that image.
 
 ---
 
@@ -18,7 +29,7 @@ Trigger captures by typing **`image`** in the **Arduino Serial Monitor**, clicki
 +--------------------------+   "image" / Button    +-------------------------------+
 |  Arduino Serial Monitor  | --------------------> |     AI Thinker ESP32-CAM      |
 |  (or Website / Sensor)   | <-------------------- |  On-Demand Snapshot Engine    |
-+--------------------------+   Formatted Results   |  160MHz | 10MHz XCLK | 15dBm  |
++--------------------------+   Formatted Results   |  160MHz | 10MHz XCLK | 11dBm  |
                                                    |  Soft-PWM Flash | Chunked TX  |
                                                    +---------------+---------------+
                                                                    |
@@ -26,81 +37,69 @@ Trigger captures by typing **`image`** in the **Arduino Serial Monitor**, clicki
                                                                    v
                                                    +-------------------------------+
                                                    |    Browser Web Interface      |
-                                                   |  ameltech.com/                |
-                                                   |  teachablemachine.plugin      |
+                                                   |  http://IP/teachablemachine.plugin
+                                                   |  or ameltech.local / ameltech.com
                                                    |  224x224 Crop + Preloaded TF  |
                                                    +-------------------------------+
 ```
 
 ---
 
-## What Is New in v2.0.0 (Bugs Fixed & Algorithmic Upgrades)
+## Power Requirements (Very Important)
 
-| Category | Upgrade / Fix Implemented | Impact |
-| :--- | :--- | :--- |
-| **Core 2.x & 3.x Safety** | Zero-initialized `camera_config_t config = {};` + conditional `ledcAttach` / `ledcSetup` compilation | Prevents random boot/camera failures and compiles cleanly on both ESP32 Arduino Core 2.x and 3.x |
-| **Reliable Chunked JPEG TX** | Replaced single `client.write()` with 2 KB chunked streaming loop (`streamBufferReliable`) | Eliminates truncated JPEGs and browser decode errors on weak Wi-Fi or higher resolutions |
-| **ACK-Verified Serial Triggers** | `/api/poll` keeps `pendingId` until `/api/capture?tid=<id>` confirms receipt | Zero lost `image` commands even if a Wi-Fi poll packet drops |
-| **Soft-PWM Low-Heat Flash** | Replaced full-current `digitalWrite(4, HIGH)` with configurable PWM (`15%–100%`, default `45%`) | Eliminates 300 mA brownout spikes, prevents white glare on objects, and cuts LED heat by >60% |
-| **AP vs STA Power Fix** | Uses `WIFI_PS_MIN_MODEM` only in pure STA mode and `WIFI_PS_NONE` in AP/Hybrid mode | Prevents ESP-IDF SoftAP beacon jitter and unexpected AP client disconnects |
-| **mDNS Auto-Recovery** | Automatically restarts `MDNS` service whenever Wi-Fi reconnects after a router reboot | `ameltech.local/teachablemachine.plugin` stays reachable indefinitely |
-| **224×224 Center-Crop Pipeline** | Reusable zero-GC offscreen `<canvas>` crops every frame to 1:1 `224×224` before `predict()` | Matches Teachable Machine's training pipeline for higher accuracy on any resolution or local photo |
-| **Background Model Preload** | Preloads and warms up WebGL shaders right after page load (and disposes old models cleanly) | Removes 2–5 second first-click delay; predictions execute in ~30–90 ms |
-| **Cache-Busted Inline-SVG UI** | Versioned `/style.css?v=2.0.0`, `/script.js?v=2.0.0` + `ETag` + zero external Google Font icons | Instant UI rendering with no broken icon text offline and no stale browser cache after upgrades |
-| **Adaptive Polling & NVS Wear Guard** | Slows polling when browser tab is hidden (`2.5 s`) / offline backoff; dirty-checks NVS before writing | Further lowers ESP32 Wi-Fi wakeups/heat and protects internal Flash lifespan |
+The ESP32-CAM draws high current when the camera and Wi-Fi start. Weak power causes:
 
----
+```text
+E BOD: Brownout detector was triggered
+```
 
-## Thermal & Performance Architecture
+**Required for stable operation:**
 
-| Optimization | Technical Setting | Result |
-| :--- | :--- | :--- |
-| **On-Demand Capture** | No continuous MJPEG video loop | Runs cool 24/7 with zero Wi-Fi saturation |
-| **160 MHz CPU Scaling** | `setCpuFrequencyMhz(160)` + FreeRTOS `delay(4)` idle yield | ~35–40% less SoC heat than 240 MHz |
-| **10 MHz Camera XCLK** | OV2640 clocked at 10 MHz + 1-frame stale DMA flush | Cool sensor module + 100% live crisp frames |
-| **1:1 Framing** | Default `FRAMESIZE_240X240` (~7–10 KB JPEG) | Fast <80 ms transfer + exact Teachable Machine aspect ratio |
-| **Zero-Overlap Locks** | C++ `_captureBusy` + cooldown + JS `isBusy` mutex | Rapid clicks or simultaneous Serial + Web triggers never crash |
-| **Zero External Libraries** | Uses only built-in ESP32 Arduino Core headers | Single ZIP install with zero dependency conflicts |
+1. **Strong 5V supply** able to deliver **at least 1A** (preferably 2A). Prefer an external adapter or good power bank over a weak PC USB port.
+2. **Short, thick USB cable** if using USB power.
+3. **Optional but strongly recommended:** 100 µF – 470 µF electrolytic capacitor between **5V and GND** (as close to the board as possible).
+4. Keep the onboard flash **disabled** unless you need it (`tm.setFlashEnabled(false)` — default in examples).
+
+The library leaves the ESP32 brownout detector under board control.
 
 ---
 
-## Custom Domain Link (`ameltech.com/teachablemachine.plugin`)
+## How to Open the Web UI
 
-Both `/` (automatic `302` redirect) and `/teachablemachine.plugin` serve the web interface without raw IP addresses:
+After a successful boot, the Serial Monitor prints the **best URL** first:
 
-1. **Direct Custom Domain (AP / Hybrid Captive DNS Mode)**:
-   Connect to `AmelTech-CAM` Wi-Fi and open:
-   ```text
-   http://ameltech.com/teachablemachine.plugin
-   ```
-2. **Local Wi-Fi Router Mode (Recommended — mDNS)**:
-   In `begin(WIFI_SSID, WIFI_PASS)`, your browser keeps router internet access (for loading TensorFlow.js & your Teachable Machine model) and opens:
-   ```text
-   http://ameltech.local/teachablemachine.plugin
-   ```
-   *(Optional: Map `ameltech.com` to your ESP32-CAM in your router's local DNS or OS `hosts` file to use `http://ameltech.com/teachablemachine.plugin` over your home Wi-Fi as well.)*
+```text
+>>> OPEN THIS IN BROWSER: http://192.168.1.42/teachablemachine.plugin
+```
 
-> **Why `http://` instead of `https://` (`httss://`)?**
-> Local ESP32-CAM servers use **`http://`** because browsers block untrusted self-signed HTTPS certificates on custom domains, and TLS encryption on ESP32-CAM consumes ~40–60 KB of DRAM and increases chip temperature. Because classification runs on captured JPEG `<img>` frames (not browser webcam `getUserMedia()`), TensorFlow.js and Google Teachable Machine run at 100% speed over `http://` while securely fetching your model from `https://teachablemachine.withgoogle.com/`.
+| Access method | URL | Notes |
+| :--- | :--- | :--- |
+| **Recommended** | `http://ESP32_IP/teachablemachine.plugin` | Always works; IP is printed in Serial Monitor |
+| mDNS (STA mode) | `http://ameltech.local/teachablemachine.plugin` | Needs Bonjour on Windows; works well on phones/Mac/Linux |
+| AP / Captive DNS | `http://ameltech.com/teachablemachine.plugin` | Use with `beginAP()` or `beginHybrid()` examples |
+
+> Use **`http://`** (not https). The ESP32 serves plain HTTP. TensorFlow.js and your Teachable Machine model still load securely from `https://teachablemachine.withgoogle.com/`.
 
 ---
 
 ## Installation
 
 ### Method 1: Arduino IDE (Recommended)
-1. Download **`AmelTech_Teachable_Machine_Plugin-v2.zip`**.
-2. Open **Arduino IDE** (v1.8.x or v2.x).
-3. Go to **Sketch → Include Library → Add .ZIP Library...** and select the ZIP file.
+1. Download the library ZIP (`AmelTechTeachableMachine-2.2.0.zip`).
+2. Open **Arduino IDE** (1.8.x or 2.x).
+3. **Sketch → Include Library → Add .ZIP Library...** and select the ZIP.
 4. Open an example: **File → Examples → AmelTech teachable machine plugin → BasicTeachableMachine**.
 
-### Method 2: GitHub Manual Install
-Clone or copy the `AmelTech_Teachable_Machine_Plugin` folder into your Arduino `libraries` folder:
+### Method 2: Manual Install
+Copy the `AmelTechTeachableMachine` folder into your Arduino libraries folder:
 - **Windows:** `Documents\Arduino\libraries\`
 - **macOS / Linux:** `~/Arduino/libraries/`
 
 ---
 
 ## Arduino IDE Board Settings
+
+The three examples were compiled for `esp32:esp32:esp32cam` with Arduino-ESP32 3.3.6.
 
 | Setting | Recommended Value |
 | :--- | :--- |
@@ -118,25 +117,29 @@ Clone or copy the `AmelTech_Teachable_Machine_Plugin` folder into your Arduino `
 ```cpp
 #include <AmelTechTeachableMachine.h>
 
-const char* WIFI_SSID    = "YOUR_WIFI_SSID";
-const char* WIFI_PASS    = "YOUR_WIFI_PASSWORD";
+const char* WIFI_SSID = "YOUR_WIFI_SSID";
+const char* WIFI_PASS = "YOUR_WIFI_PASSWORD";
 const char* TM_MODEL_URL = "https://teachablemachine.withgoogle.com/models/YOUR_MODEL_ID/";
 
 AmelTechTeachableMachine tm;
 
 void onPrediction(const String& topClass, float confidence) {
-    if (topClass == "Bottle" && confidence >= 85.0f) {
-        Serial.println("Detected Bottle -> Running custom hardware action!");
-    }
+    // Optional automation when a result arrives
+    // if (topClass == "Plastic" && confidence >= 85.0f) { ... }
 }
 
 void setup() {
     Serial.begin(115200);
-    tm.setFrameSize(FRAMESIZE_240X240);
-    tm.setFlashEnabled(false);
+    delay(500);
+
+    tm.setFrameSize(FRAMESIZE_240X240);   // Best match for 224x224 TM models
+    tm.setFlashEnabled(false);            // Keep off to avoid brownout
     tm.setFlashBrightness(45);
+    tm.setCpuFrequency(160);              // Cooler than 240 MHz
     tm.setTeachableMachineURL(TM_MODEL_URL);
     tm.setResultCallback(onPrediction);
+
+    // STA mode — browser keeps internet for TensorFlow.js + model CDN
     tm.begin(WIFI_SSID, WIFI_PASS, "ameltech");
 }
 
@@ -145,31 +148,55 @@ void loop() {
 }
 ```
 
+After upload, open Serial Monitor and copy the printed IP URL into your browser.
+
 ---
 
-## 3 Easy Synced Ways to Set or Replace the Model URL
+## 3 Ways to Set or Replace the Model URL
 
-All three methods automatically stay synchronized via ESP32 NVS (Non-Volatile Storage):
+All three stay synchronized via ESP32 NVS:
 
-1. **Arduino Sketch Code:** Update `TM_MODEL_URL` and upload — the library detects the new code URL and updates NVS + Web UI automatically.
-2. **Website Settings Panel:** Click the gear icon, paste your new Teachable Machine URL, and click **Save & Sync to ESP32-CAM**.
-3. **Arduino Serial Monitor:** Type `url https://teachablemachine.withgoogle.com/models/YOUR_NEW_ID/` and press Enter.
+1. **Sketch code** — change `TM_MODEL_URL` and upload.
+2. **Website Settings** — gear icon → paste URL → **Save & Sync to ESP32-CAM**.
+3. **Serial Monitor** — type:
+   ```text
+   url https://teachablemachine.withgoogle.com/models/YOUR_NEW_ID/
+   ```
 
 ---
 
 ## Arduino Serial Monitor Commands
 
-Open Serial Monitor at **115200 baud** (`Newline` or `Both NL & CR`):
+Open Serial Monitor at **115200** baud:
 
 | Command | Action |
 | :--- | :--- |
-| `image` *(or `capture`)* | Captures a live frame from AI Thinker ESP32-CAM, runs Teachable Machine in the browser, and displays results on both Website & Serial Monitor |
-| `url <model_url>` | Updates & saves the Teachable Machine URL in NVS and syncs it to the Website |
-| `flash on` / `flash off` | Enables or disables the low-heat soft-PWM flash pulse on GPIO 4 |
-| `flash <15-100>` | Sets soft-PWM flash brightness percentage (e.g., `flash 45`) and enables it |
-| `res <240\|qvga\|vga>` | Switches camera resolution dynamically (`240` = 240×240, `qvga` = 320×240, `vga` = 640×480) |
-| `status` | Prints version, Wi-Fi RSSI, Web UI link state, current/min Free Heap, PSRAM, CPU MHz, capture count, last prediction, and active URL |
-| `help` | Lists all commands |
+| `image` or `capture` | Capture frame, classify in browser, print result on Serial |
+| `url <model_url>` | Update & save Teachable Machine URL (NVS + Web UI) |
+| `flash on` / `flash off` | Enable or disable soft-PWM flash on GPIO 4 |
+| `flash <15-100>` | Set flash brightness % and enable it |
+| `res 240` / `res qvga` / `res vga` | Change resolution (240×240 / 320×240 / 640×480) |
+| `status` | Version, IP address, Wi-Fi RSSI, heap, PSRAM, CPU, captures, last prediction, model URL |
+| `help` | List commands |
+
+---
+
+## Network Modes
+
+```cpp
+// 1) Recommended: Wi-Fi Station (browser has internet for TM model CDN)
+tm.begin(WIFI_SSID, WIFI_PASS, "ameltech");
+// → http://IP/teachablemachine.plugin
+// → http://ameltech.local/teachablemachine.plugin
+
+// 2) Standalone Access Point + captive DNS
+tm.beginAP("AmelTech-CAM", "12345678");
+// → Connect phone/PC to "AmelTech-CAM"
+// → http://ameltech.com/teachablemachine.plugin
+
+// 3) Hybrid AP + Station
+tm.beginHybrid(WIFI_SSID, WIFI_PASS, "AmelTech-CAM", "12345678", "ameltech");
+```
 
 ---
 
@@ -177,37 +204,65 @@ Open Serial Monitor at **115200 baud** (`Newline` or `Both NL & CR`):
 
 | FTDI Adapter | AI Thinker ESP32-CAM |
 | :--- | :--- |
-| `5V` *(stable 5V ≥ 1A recommended)* | `5V` |
+| `5V` *(stable ≥ 1A recommended)* | `5V` |
 | `GND` | `GND` |
 | `TX` | `U0R` (GPIO 3) |
 | `RX` | `U0T` (GPIO 1) |
 
-- **Upload Mode:** Connect `IO0` → `GND`, press `RST`, click **Upload**.
-- **Run Mode:** Disconnect `IO0` from `GND`, press `RST`, open Serial Monitor at `115200`.
+- **Upload mode:** Connect `IO0` → `GND`, press `RST`, click **Upload**.
+- **Run mode:** Disconnect `IO0` from `GND`, press `RST`, open Serial Monitor at `115200`.
 
 ---
+
+## Thermal & Performance Architecture
+
+- CPU default **160 MHz** (lower heat than 240 MHz).
+- Camera **XCLK 10 MHz** (stable OV2640, low heat).
+- Wi-Fi TX **11 dBm** (reduced current spikes).
+- Soft-PWM flash (GPIO 4), default off; short pulse when enabled.
+- Chunked JPEG streaming (4 KB) with timeout and stall recovery.
+- Zero-overlap capture: ACK-verified triggers + cooldown.
+- Browser: preloaded TF.js model + reusable 224×224 crop canvas (minimal GC).
+
+---
+
+## Editing the web interface
+
+Edit `web/index.html`, `web/style.css`, or `web/script.js`, then run `python3 tools/embed_web.py` from the library folder. Recompile and upload the sketch to serve the changed UI.
 
 ## Repository Structure
 
 ```text
-AmelTech_Teachable_Machine_Plugin/
-├── library.properties                   # Arduino IDE metadata (v2.0.0)
-├── keywords.txt                         # Arduino IDE syntax highlighting
-├── LICENSE                              # MIT License
-├── README.md                            # Complete documentation
+AmelTechTeachableMachine/
+├── library.properties              # Arduino metadata (v2.2.0)
+├── keywords.txt
+├── LICENSE                         # MIT
+├── README.md
 ├── src/
-│   ├── AmelTechTeachableMachine.h       # Public C++ library header
-│   ├── AmelTechTeachableMachine.cpp     # Core 2.x/3.x camera, PWM flash, DNS/mDNS & chunked HTTP engine
-│   └── AmelTechWebUI.h                  # PROGMEM-embedded HTML, CSS & JS assets
+│   ├── AmelTechTeachableMachine.h  # Public API
+│   ├── AmelTechTeachableMachine.cpp
+│   └── AmelTechWebUI.h             # PROGMEM HTML / CSS / JS
 ├── web/
-│   ├── index.html                       # Inline-SVG standalone Web UI
-│   ├── style.css                        # Dark glassmorphism UI styles
-│   └── script.js                        # 224x224 center-crop, preloaded TF.js & ACK-sync engine
+│   ├── index.html
+│   ├── style.css
+│   └── script.js
 └── examples/
-    ├── BasicTeachableMachine/           # Wi-Fi Station + mDNS quick start
-    ├── StandaloneAPMode/                # Hybrid / Captive DNS (ameltech.com) example
-    └── SmartSensorAutomation/           # Physical button trigger + GPIO output automation
+    ├── BasicTeachableMachine/      # Wi-Fi Station + mDNS
+    ├── StandaloneAPMode/           # AP + captive DNS (ameltech.com)
+    └── SmartSensorAutomation/      # Button trigger + GPIO automation
 ```
+
+---
+
+## Troubleshooting
+
+| Symptom | Likely cause | Fix |
+| :--- | :--- | :--- |
+| `E BOD: Brownout detector was triggered` | Weak 5V supply | Stronger 5V ≥ 1A supply + capacitor on 5V–GND; keep flash off |
+| Browser: `This site can’t be reached` / `NXDOMAIN` | Board not online or mDNS blocked | Use the **IP URL** printed in Serial Monitor |
+| Camera init failed | Ribbon / power | Reseat camera ribbon; improve 5V supply |
+| Model not loading in browser | No internet on PC/phone | Use STA mode (`begin`) so the browser has internet for the TM CDN |
+| Truncated / broken JPEG | Weak Wi-Fi or power | Move closer to router; improve power supply |
 
 ---
 
@@ -215,8 +270,8 @@ AmelTech_Teachable_Machine_Plugin/
 
 Developed by **Amel Shaju** — **AmelTech Labs**
 
-- **YouTube (AmelTech lab's):** [https://youtube.com/@ameltechlabs](https://youtube.com/@ameltechlabs?si=HOmqct-DU1YtmdBh)
-- **LinkedIn (Amel Shaju):** [https://www.linkedin.com/in/amel-shaju-346231329](https://www.linkedin.com/in/amel-shaju-346231329?utm_source=share_via&utm_content=profile&utm_medium=member_android)
+- **YouTube:** [https://youtube.com/@ameltechlabs](https://youtube.com/@ameltechlabs)
+- **LinkedIn:** [https://www.linkedin.com/in/amel-shaju-346231329](https://www.linkedin.com/in/amel-shaju-346231329)
 
 ---
 
