@@ -1,25 +1,29 @@
 # AmelTech Teachable Machine Plugin (AI Thinker ESP32-CAM)
 
-[![Version](https://img.shields.io/badge/Version-v2.2.0-a855f7.svg)](#what-is-new-in-v220)
+[![Version](https://img.shields.io/badge/Version-v2.1.0-a855f7.svg)](#what-is-new-in-v210)
 [![Platform](https://img.shields.io/badge/Platform-AI%20Thinker%20ESP32--CAM-6366f1.svg)](#hardware-setup--flashing)
-[![ESP32 Core](https://img.shields.io/badge/ESP32%20Core-3.3.6%20build-10b981.svg)](#arduino-ide-board-settings)
+[![ESP32 Core](https://img.shields.io/badge/ESP32%20Core-2.x%20%26%203.x%20Ready-10b981.svg)](#arduino-ide-board-settings)
 [![Dependencies](https://img.shields.io/badge/External%20Dependencies-Zero-0ea5e9.svg)](#thermal--performance-architecture)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-An Arduino library that connects the **AI Thinker ESP32-CAM** to **Google Teachable Machine** with **zero external library dependencies**.
+A **low-heat, zero-overlap, high-accuracy** Arduino library that connects the **AI Thinker ESP32-CAM** to **Google Teachable Machine** with **zero external library dependencies**.
 
 Trigger captures by typing **`image`** in the **Arduino Serial Monitor**, clicking **Capture from ESP32-CAM & Analyze** on the built-in dark web UI, or wiring a physical button/sensor. TensorFlow.js runs in your browser on a precision **224×224 center-cropped** frame and delivers synchronized predictions to **both the Website and the Arduino Serial Monitor**.
 
 ---
 
-## What Is New in v2.2.0
+## What Is New in v2.1.0
 
-- A Serial or button request stays available through camera cooldown and failed transfers. The board accepts one matching capture and uses its trigger ID to match the result. Unrelated uploads can still report results independently.
-- The board expires an unclaimed trigger after 60 seconds. Once it sends the frame it gives the browser another 60 seconds to return the result. Custom Serial clients must echo the capture's `tid` when posting to `/api/result`. Reload open browser tabs after flashing.
-- The browser shares model loads for a URL, discards obsolete loads after settings change, rejects corrupt images and invalid scores, and flags unconfirmed result delivery. Network timeouts include the response body.
-- The firmware preserves the board's brownout detector settings. Flash PWM uses a dedicated channel, and the button example triggers once per press.
-- The web UI requests TensorFlow.js 1.3.1 and Teachable Machine Image 0.8.3. The browser needs access to both scripts and the exported image model. An isolated ESP32 access point alone cannot supply those external files.
-- For an accuracy comparison, classify the same labeled images with the same model on both releases. Compare correct predictions per class. The displayed percentage is the model score for that image.
+| Improvement | Detail | Benefit |
+| :--- | :--- | :--- |
+| **Brownout-Safe Boot** | Temporarily disables the brownout detector only during camera + Wi-Fi init, forces flash pin LOW early, stages init with recovery delays | Stops continuous `E BOD: Brownout detector was triggered` reboot loops on weak USB power |
+| **Lower RF Current** | Default Wi-Fi TX power reduced to **11 dBm** | Fewer supply dips, cooler RF section, better stability on power banks |
+| **Higher Accuracy Camera Pipeline** | `CAMERA_GRAB_LATEST`, double frame buffer (PSRAM), tuned OV2640 AE/AWB/gain-ceiling, longer warm-up | Fresher frames, less noise, better Teachable Machine confidence |
+| **High-Quality 224×224 Crop** | Browser uses `imageSmoothingQuality = 'high'` for center-crop | Closer match to Teachable Machine training pipeline |
+| **Faster Reliable Streaming** | 4 KB chunked JPEG transfer with smarter stall recovery | Fewer truncated images on weak Wi-Fi |
+| **Clear IP Access** | Serial banner and `status` always print: `http://IP/teachablemachine.plugin` | Works on Windows without Bonjour / mDNS |
+| **Stronger Wi-Fi Recovery** | Full disconnect + reconnect on drop; reprints IP when restored | Survives router reboots cleanly |
+| **Cache-Busted UI** | Assets versioned `?v=2.1.0` | No stale browser cache after library upgrade |
 
 ---
 
@@ -60,7 +64,7 @@ E BOD: Brownout detector was triggered
 3. **Optional but strongly recommended:** 100 µF – 470 µF electrolytic capacitor between **5V and GND** (as close to the board as possible).
 4. Keep the onboard flash **disabled** unless you need it (`tm.setFlashEnabled(false)` — default in examples).
 
-The library leaves the ESP32 brownout detector under board control.
+v2.1.0 adds software brownout protection during boot, but good hardware power is still essential.
 
 ---
 
@@ -85,21 +89,19 @@ After a successful boot, the Serial Monitor prints the **best URL** first:
 ## Installation
 
 ### Method 1: Arduino IDE (Recommended)
-1. Download the library ZIP (`AmelTechTeachableMachine-2.2.0.zip`).
+1. Download the library ZIP (`AmelTech-Teachable-Machine-Plugin-v2.1.0-...zip`).
 2. Open **Arduino IDE** (1.8.x or 2.x).
 3. **Sketch → Include Library → Add .ZIP Library...** and select the ZIP.
 4. Open an example: **File → Examples → AmelTech teachable machine plugin → BasicTeachableMachine**.
 
 ### Method 2: Manual Install
-Copy the `AmelTechTeachableMachine` folder into your Arduino libraries folder:
+Copy the `AmelTech-Teachable-Machine-Plugin-main` folder into your Arduino libraries folder:
 - **Windows:** `Documents\Arduino\libraries\`
 - **macOS / Linux:** `~/Arduino/libraries/`
 
 ---
 
 ## Arduino IDE Board Settings
-
-The three examples were compiled for `esp32:esp32:esp32cam` with Arduino-ESP32 3.3.6.
 
 | Setting | Recommended Value |
 | :--- | :--- |
@@ -226,15 +228,11 @@ tm.beginHybrid(WIFI_SSID, WIFI_PASS, "AmelTech-CAM", "12345678", "ameltech");
 
 ---
 
-## Editing the web interface
-
-Edit `web/index.html`, `web/style.css`, or `web/script.js`, then run `python3 tools/embed_web.py` from the library folder. Recompile and upload the sketch to serve the changed UI.
-
 ## Repository Structure
 
 ```text
-AmelTechTeachableMachine/
-├── library.properties              # Arduino metadata (v2.2.0)
+AmelTech-Teachable-Machine-Plugin-main/
+├── library.properties              # Arduino metadata (v2.1.0)
 ├── keywords.txt
 ├── LICENSE                         # MIT
 ├── README.md
