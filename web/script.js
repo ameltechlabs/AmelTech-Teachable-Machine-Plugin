@@ -1,4 +1,4 @@
-// AmelTech Teachable Machine Plugin v2.0.0 - Zero-Overlap, Preloaded, 224x224 Center-Crop Engine
+// AmelTech Teachable Machine Plugin v2.1.0 - Higher Accuracy Center-Crop + Adaptive Engine
 'use strict';
 
 const ui = {
@@ -385,9 +385,17 @@ function waitForImageDecode(imgEl) {
 function drawCenterCropped224(imgEl) {
     const w = imgEl.naturalWidth || imgEl.width;
     const h = imgEl.naturalHeight || imgEl.height;
+    if (!w || !h) return cropCanvas;
+
+    // Perfect 1:1 center crop matching Teachable Machine training pipeline
     const side = Math.min(w, h);
     const sx = Math.floor((w - side) / 2);
     const sy = Math.floor((h - side) / 2);
+
+    // High-quality downscale when source is larger than 224 (better accuracy)
+    cropCtx.imageSmoothingEnabled = true;
+    cropCtx.imageSmoothingQuality = 'high';
+    cropCtx.clearRect(0, 0, 224, 224);
     cropCtx.drawImage(imgEl, sx, sy, side, side, 0, 0, 224, 224);
     return cropCanvas;
 }
