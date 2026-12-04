@@ -3,7 +3,7 @@
 
 #include <Arduino.h>
 
-// Embedded PROGMEM Web Assets for AmelTech Teachable Machine Plugin v2.0.0
+// Embedded PROGMEM Web Assets for AmelTech Teachable Machine Plugin v2.1.0
 // Stored in Flash (PROGMEM) to preserve Internal DRAM and prevent heap fragmentation.
 
 static const char AMELTECH_INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
@@ -11,11 +11,11 @@ static const char AMELTECH_INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AmelTech Vision AI | Teachable Machine Plugin v2.0.0</title>
-    <link rel="stylesheet" href="/style.css?v=2.0.0">
+    <title>AmelTech Vision AI | Teachable Machine Plugin v2.1.0</title>
+    <link rel="stylesheet" href="/style.css?v=2.1.0">
     <script defer src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
-    <script defer src="/script.js?v=2.0.0"></script>
+    <script defer src="/script.js?v=2.1.0"></script>
 </head>
 <body>
     <div class="app-container">
@@ -165,7 +165,7 @@ static const char AMELTECH_INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
         </main>
 
         <footer class="app-footer">
-            <span id="hw-telemetry">AmelTech Labs &bull; Low-Heat Engine v2.0.0</span>
+            <span id="hw-telemetry">AmelTech Labs &bull; Low-Heat Engine v2.1.0</span>
         </footer>
     </div>
 </body>
@@ -586,7 +586,7 @@ main { display: flex; flex-direction: column; gap: 13px; }
 }
 )rawliteral";
 
-static const char AMELTECH_SCRIPT_JS[] PROGMEM = R"rawliteral(// AmelTech Teachable Machine Plugin v2.0.0 - Zero-Overlap, Preloaded, 224x224 Center-Crop Engine
+static const char AMELTECH_SCRIPT_JS[] PROGMEM = R"rawliteral(// AmelTech Teachable Machine Plugin v2.1.0 - Higher Accuracy Center-Crop + Adaptive Engine
 'use strict';
 
 const ui = {
@@ -973,9 +973,17 @@ function waitForImageDecode(imgEl) {
 function drawCenterCropped224(imgEl) {
     const w = imgEl.naturalWidth || imgEl.width;
     const h = imgEl.naturalHeight || imgEl.height;
+    if (!w || !h) return cropCanvas;
+
+    // Perfect 1:1 center crop matching Teachable Machine training pipeline
     const side = Math.min(w, h);
     const sx = Math.floor((w - side) / 2);
     const sy = Math.floor((h - side) / 2);
+
+    // High-quality downscale when source is larger than 224 (better accuracy)
+    cropCtx.imageSmoothingEnabled = true;
+    cropCtx.imageSmoothingQuality = 'high';
+    cropCtx.clearRect(0, 0, 224, 224);
     cropCtx.drawImage(imgEl, sx, sy, side, side, 0, 0, 224, 224);
     return cropCanvas;
 }

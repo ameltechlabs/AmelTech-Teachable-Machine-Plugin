@@ -1,5 +1,7 @@
 #include "AmelTechTeachableMachine.h"
 #include "AmelTechWebUI.h"
+#include "soc/soc.h"
+#include "soc/rtc_cntl_reg.h"
 
 static const char* PREFS_NAMESPACE = "ameltech_tm";
 static const char* PLUGIN_PATH     = "/teachablemachine.plugin";
@@ -9,6 +11,15 @@ static const uint32_t CLIENT_ONLINE_MS = 6500;
 static const uint8_t  FLASH_PWM_CH     = 4; // Avoids camera LEDC_CHANNEL_0
 static const uint32_t FLASH_PWM_FREQ   = 5000;
 static const uint8_t  FLASH_PWM_RES    = 8;
+
+// Temporary brownout protection during high-current init (camera + WiFi)
+static void disableBrownoutDetector() {
+    WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
+}
+
+static void enableBrownoutDetector() {
+    WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 1);
+}
 
 AmelTechTeachableMachine::AmelTechTeachableMachine()
     : _server(80),
@@ -20,7 +31,7 @@ AmelTechTeachableMachine::AmelTechTeachableMachine()
       _flashPercent(45),
       _flashPwmReady(false),
       _frameSize(FRAMESIZE_240X240),
-      _jpegQuality(12),
+      _jpegQuality(11),
       _cpuMhz(160),
       _captureCooldownMs(350),
       _captureBusy(false),
@@ -159,8 +170,9 @@ void AmelTechTeachableMachine::applyLowHeatProfile() {
     // Soft-PWM flash off during idle (prevents heat & current-spike brownouts)
     setFlashOutput(false);
 
-    // 15 dBm TX keeps RF shield cool and avoids 5V supply dips
-    WiFi.setTxPower(WIFI_POWER_15dBm);
+    // Lower TX power reduces current spikes on weak 5V supplies (helps prevent BOD)
+    // WIFI_POWER_11dBm is a good balance; use 8.5dBm on very weak power banks
+    WiFi.setTxPower(WIFI_POWER_11dBm);
 
     // ESP-IDF rule: modem sleep is optimal in pure STA mode;
     // AP/AP+STA requires WIFI_PS_NONE to prevent softAP beacon jitter & disconnects.
@@ -193,15 +205,15 @@ bool AmelTechTeachableMachine::initCamera() {
     config.pin_pwdn     = AMELTECH_PWDN_GPIO_NUM;
     config.pin_reset    = AMELTECH_RESET_GPIO_NUM;
 
-    // 10 MHz XCLK keeps OV2640 cool & rock-solid without VSYNC overflow
+    // 10 MHz XCLK: cooler OV2640, fewer VSYNC overflows, still fast for snapshots
     config.xclk_freq_hz = 10000000;
     config.pixel_format = PIXFORMAT_JPEG;
     config.frame_size   = _frameSize;
-    config.grab_mode    = CAMERA_GRAB_WHEN_EMPTY;
+    config.grab_mode    = CAMERA_GRAB_LATEST;   // Always newest frame (higher accuracy)
 
     if (psramFound()) {
         config.jpeg_quality = _jpegQuality;
-        config.fb_count     = 1;
+        config.fb_count     = 2;                 // Double-buffer when PSRAM present
         config.fb_location  = CAMERA_FB_IN_PSRAM;
     } else {
         config.jpeg_quality = (_jpegQuality < 14) ? 14 : _jpegQuality;
@@ -218,26 +230,38 @@ bool AmelTechTeachableMachine::initCamera() {
 
     sensor_t* s = esp_camera_sensor_get();
     if (s != nullptr) {
+        // Neutral baseline tuned for Teachable Machine classification accuracy
         s->set_brightness(s, 0);
         s->set_contrast(s, 0);
         s->set_saturation(s, 0);
+        s->set_special_effect(s, 0);
         s->set_whitebal(s, 1);
         s->set_awb_gain(s, 1);
+        s->set_wb_mode(s, 0);
         s->set_exposure_ctrl(s, 1);
         s->set_aec2(s, 1);
+        s->set_ae_level(s, 0);
+        s->set_aec_value(s, 300);
         s->set_gain_ctrl(s, 1);
+        s->set_agc_gain(s, 0);
+        s->set_gainceiling(s, (gainceiling_t)2);  // Cleaner image, less noise
         s->set_bpc(s, 1);
         s->set_wpc(s, 1);
+        s->set_raw_gma(s, 1);
         s->set_lenc(s, 1);
+        s->set_hmirror(s, 0);
+        s->set_vflip(s, 0);
+        s->set_dcw(s, 1);
+        s->set_colorbar(s, 0);
     }
 
-    // Stabilize initial Auto-Exposure & Auto-White-Balance once at boot
-    for (int i = 0; i < 2; ++i) {
+    // Longer AE/AWB settle at boot so first captures are accurate
+    for (int i = 0; i < 4; ++i) {
         camera_fb_t* warmup = esp_camera_fb_get();
         if (warmup) {
             esp_camera_fb_return(warmup);
         }
-        delay(30);
+        delay(40);
     }
 
     _cameraReady = true;
@@ -295,26 +319,49 @@ bool AmelTechTeachableMachine::begin(const char* ssid, const char* password, con
     _staPass  = password ? String(password) : String("");
     _mdnsHost = (mdnsHost && strlen(mdnsHost) > 0) ? String(mdnsHost) : String("ameltech");
 
-    loadStoredConfig();
-    if (!initCamera()) return false;
+    // Disable brownout detector during high-current init (camera + WiFi)
+    // This prevents continuous reset loops on weak USB power supplies
+    disableBrownoutDetector();
 
+    // Force flash LED pin low early to avoid any current draw
+    pinMode(AMELTECH_FLASH_LED_PIN, OUTPUT);
+    digitalWrite(AMELTECH_FLASH_LED_PIN, LOW);
+
+    loadStoredConfig();
+
+    // Stage 1: Camera first (while BOD is disabled)
+    if (!initCamera()) {
+        enableBrownoutDetector();
+        return false;
+    }
+    delay(100);  // Let supply recover after camera init current spike
+
+    // Stage 2: Wi-Fi
     WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
-    WiFi.setTxPower(WIFI_POWER_15dBm);
+    WiFi.setTxPower(WIFI_POWER_11dBm);   // Lower TX power = less current
     WiFi.setAutoReconnect(true);
     WiFi.begin(_staSsid.c_str(), _staPass.c_str());
 
     Serial.print(F("[AmelTech TM] Connecting to Wi-Fi"));
     unsigned long startMs = millis();
     while (WiFi.status() != WL_CONNECTED && (millis() - startMs) < 18000) {
-        delay(250);
+        delay(300);
         Serial.print('.');
     }
     Serial.println();
 
+    // Re-enable brownout detector after the critical high-current phase
+    enableBrownoutDetector();
+
     _wasWifiConnected = (WiFi.status() == WL_CONNECTED);
     if (_wasWifiConnected) {
         startMdnsService();
+        Serial.print(F("[AmelTech TM] Wi-Fi OK  |  IP = "));
+        Serial.println(WiFi.localIP());
+        Serial.print(F("[AmelTech TM] Open: http://"));
+        Serial.print(WiFi.localIP());
+        Serial.println(F("/teachablemachine.plugin"));
     } else {
         Serial.println(F("[AmelTech TM] Wi-Fi not connected yet. Watchdog will keep retrying."));
     }
@@ -328,14 +375,25 @@ bool AmelTechTeachableMachine::begin(const char* ssid, const char* password, con
 
 bool AmelTechTeachableMachine::beginAP(const char* apSsid, const char* apPass) {
     _netMode = MODE_AP;
+
+    disableBrownoutDetector();
+    pinMode(AMELTECH_FLASH_LED_PIN, OUTPUT);
+    digitalWrite(AMELTECH_FLASH_LED_PIN, LOW);
+
     loadStoredConfig();
-    if (!initCamera()) return false;
+    if (!initCamera()) {
+        enableBrownoutDetector();
+        return false;
+    }
+    delay(100);
 
     WiFi.persistent(false);
     WiFi.mode(WIFI_AP);
-    WiFi.setTxPower(WIFI_POWER_15dBm);
+    WiFi.setTxPower(WIFI_POWER_11dBm);
     WiFi.softAP(apSsid, apPass);
-    delay(150);
+    delay(200);
+
+    enableBrownoutDetector();
 
     _dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
     _dnsServer.start(53, "*", WiFi.softAPIP());
@@ -355,23 +413,34 @@ bool AmelTechTeachableMachine::beginHybrid(const char* staSsid, const char* staP
     _staPass  = staPass ? String(staPass) : String("");
     _mdnsHost = (mdnsHost && strlen(mdnsHost) > 0) ? String(mdnsHost) : String("ameltech");
 
+    disableBrownoutDetector();
+    pinMode(AMELTECH_FLASH_LED_PIN, OUTPUT);
+    digitalWrite(AMELTECH_FLASH_LED_PIN, LOW);
+
     loadStoredConfig();
-    if (!initCamera()) return false;
+    if (!initCamera()) {
+        enableBrownoutDetector();
+        return false;
+    }
+    delay(100);
 
     WiFi.persistent(false);
     WiFi.mode(WIFI_AP_STA);
-    WiFi.setTxPower(WIFI_POWER_15dBm);
+    WiFi.setTxPower(WIFI_POWER_11dBm);
     WiFi.setAutoReconnect(true);
     WiFi.softAP(apSsid, apPass);
+    delay(150);
     WiFi.begin(_staSsid.c_str(), _staPass.c_str());
 
     Serial.print(F("[AmelTech TM] Starting Hybrid AP + Wi-Fi"));
     unsigned long startMs = millis();
     while (WiFi.status() != WL_CONNECTED && (millis() - startMs) < 15000) {
-        delay(250);
+        delay(300);
         Serial.print('.');
     }
     Serial.println();
+
+    enableBrownoutDetector();
 
     _dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
     _dnsServer.start(53, "*", WiFi.softAPIP());
@@ -379,6 +448,11 @@ bool AmelTechTeachableMachine::beginHybrid(const char* staSsid, const char* staP
     _wasWifiConnected = (WiFi.status() == WL_CONNECTED);
     if (_wasWifiConnected) {
         startMdnsService();
+        Serial.print(F("[AmelTech TM] Wi-Fi OK  |  IP = "));
+        Serial.println(WiFi.localIP());
+        Serial.print(F("[AmelTech TM] Open: http://"));
+        Serial.print(WiFi.localIP());
+        Serial.println(F("/teachablemachine.plugin"));
     }
 
     applyLowHeatProfile();
@@ -409,18 +483,49 @@ void AmelTechTeachableMachine::printBanner() {
     Serial.println(F("   AmelTech Teachable Machine Plugin v" AMELTECH_TM_VERSION));
     Serial.println(F("   AI Thinker ESP32-CAM | Low-Heat & Zero-Overlap Engine"));
     Serial.println(F("============================================================"));
-    if (_netMode == MODE_AP || _netMode == MODE_HYBRID) {
-        Serial.println(F("  AP Plugin Link   : http://ameltech.com/teachablemachine.plugin"));
-    }
+
+    // Primary working link (always use IP — works on all OS without mDNS/Bonjour)
     if (_netMode == MODE_STA || _netMode == MODE_HYBRID) {
-        Serial.print(F("  LAN Plugin Link  : http://"));
-        Serial.print(_mdnsHost);
-        Serial.println(F(".local/teachablemachine.plugin"));
-        Serial.println(F("  Custom Domain    : http://ameltech.com/teachablemachine.plugin (via Router/Hosts DNS)"));
+        if (WiFi.status() == WL_CONNECTED) {
+            IPAddress ip = WiFi.localIP();
+            Serial.println(F(""));
+            Serial.println(F("  ========================================"));
+            Serial.print(F("  OPEN THIS LINK IN YOUR BROWSER:"));
+            Serial.println(F(""));
+            Serial.print(F("  http://"));
+            Serial.print(ip);
+            Serial.println(F("/teachablemachine.plugin"));
+            Serial.println(F("  ========================================"));
+            Serial.println(F(""));
+            Serial.print(F("  IP Address       : "));
+            Serial.println(ip);
+            Serial.print(F("  mDNS (optional)  : http://"));
+            Serial.print(_mdnsHost);
+            Serial.println(F(".local/teachablemachine.plugin"));
+        } else {
+            Serial.println(F("  Wi-Fi            : Not connected yet (watchdog retrying)"));
+            Serial.println(F("  Tip              : Type 'status' after Wi-Fi connects to get the link"));
+        }
     }
+
+    if (_netMode == MODE_AP || _netMode == MODE_HYBRID) {
+        IPAddress apIp = WiFi.softAPIP();
+        Serial.println(F(""));
+        Serial.println(F("  ========================================"));
+        Serial.println(F("  AP MODE — OPEN THIS LINK IN BROWSER:"));
+        Serial.print(F("  http://"));
+        Serial.print(apIp);
+        Serial.println(F("/teachablemachine.plugin"));
+        Serial.println(F("  ========================================"));
+        Serial.println(F(""));
+        Serial.print(F("  AP IP Address    : "));
+        Serial.println(apIp);
+        Serial.println(F("  Captive DNS      : http://ameltech.com/teachablemachine.plugin"));
+    }
+
     Serial.print(F("  Active Model URL : "));
     Serial.println(_tmUrl.length() > 0 ? _tmUrl : String("(Not set - configure in Website Settings or Serial)"));
-    Serial.printf("  Thermal Profile  : CPU %u MHz | XCLK 10 MHz | TX 15 dBm | Soft-PWM Flash %u%%\n",
+    Serial.printf("  Thermal Profile  : CPU %u MHz | XCLK 10 MHz | TX 11 dBm | Soft-PWM Flash %u%%\n",
                   _cpuMhz, _flashPercent);
     Serial.println(F("------------------------------------------------------------"));
     Serial.println(F("  Serial Commands  : image | url <link> | flash on/off/<15-100> | res <240|qvga|vga> | status | help"));
@@ -461,14 +566,18 @@ void AmelTechTeachableMachine::handleWifiWatchdog() {
             Serial.println(F("[AmelTech TM] Wi-Fi dropped. Reconnecting..."));
             _wasWifiConnected = false;
         }
-        WiFi.reconnect();
+        // Full disconnect/reconnect is more reliable than reconnect() alone on some routers
+        WiFi.disconnect(false);
+        delay(50);
+        WiFi.begin(_staSsid.c_str(), _staPass.c_str());
     } else if (!_wasWifiConnected) {
         _wasWifiConnected = true;
         startMdnsService();
         applyLowHeatProfile();
-        Serial.print(F("[AmelTech TM] Wi-Fi restored! mDNS active at http://"));
-        Serial.print(_mdnsHost);
-        Serial.println(F(".local/teachablemachine.plugin"));
+        Serial.println(F("[AmelTech TM] Wi-Fi restored!"));
+        Serial.print(F("[AmelTech TM] Open this link: http://"));
+        Serial.print(WiFi.localIP());
+        Serial.println(F("/teachablemachine.plugin"));
     }
 }
 
@@ -547,6 +656,19 @@ void AmelTechTeachableMachine::processSerialCommand(String cmd) {
         Serial.printf("  Wi-Fi Connected  : %s (RSSI: %d dBm)\n",
                       WiFi.status() == WL_CONNECTED ? "YES" : "NO/AP-ONLY",
                       WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0);
+        if (WiFi.status() == WL_CONNECTED) {
+            Serial.print(F("  IP Address       : "));
+            Serial.println(WiFi.localIP());
+            Serial.println(F("  -----------------------------------------"));
+            Serial.print(F("  OPEN LINK: http://"));
+            Serial.print(WiFi.localIP());
+            Serial.println(F("/teachablemachine.plugin"));
+            Serial.println(F("  -----------------------------------------"));
+        }
+        if (_netMode == MODE_AP || _netMode == MODE_HYBRID) {
+            Serial.print(F("  AP IP Address    : "));
+            Serial.println(WiFi.softAPIP());
+        }
         Serial.printf("  Web UI Linked    : %s\n", isClientConnected() ? "ONLINE" : "WAITING FOR BROWSER");
         Serial.printf("  Heap (Now/Min)   : %u B / %u B\n", ESP.getFreeHeap(), ESP.getMinFreeHeap());
         Serial.printf("  Free PSRAM       : %u B\n", ESP.getFreePsram());
@@ -565,7 +687,7 @@ void AmelTechTeachableMachine::processSerialCommand(String cmd) {
         Serial.println(F("  url <link>         -> Set/replace Teachable Machine model URL (saved to NVS)"));
         Serial.println(F("  flash on/off/<pct> -> Control low-heat PWM flash pulse (15-100%)"));
         Serial.println(F("  res <240|qvga|vga> -> Switch camera frame size on the fly"));
-        Serial.println(F("  status             -> Show system health, RAM, Wi-Fi, captures & URL"));
+        Serial.println(F("  status             -> Show system health, IP address, RAM, Wi-Fi & URL"));
     } else {
         Serial.print(F("[AmelTech TM] Unknown command: "));
         Serial.print(cmd);
@@ -698,23 +820,29 @@ void AmelTechTeachableMachine::handleApiConfigPost() {
 }
 
 bool AmelTechTeachableMachine::streamBufferReliable(WiFiClient& client, const uint8_t* data, size_t len) {
-    const size_t CHUNK_SIZE = 2048;
+    // Larger chunks when TCP window allows = fewer yield rounds, faster transfer
+    const size_t CHUNK_SIZE = 4096;
     size_t sent = 0;
     unsigned long startMs = millis();
+    uint8_t stallCount = 0;
 
     while (sent < len) {
         if (!client || !client.connected()) {
             return false;
         }
-        if ((millis() - startMs) > 6000) {
+        if ((millis() - startMs) > 8000) {
             return false;
         }
         size_t toSend = (len - sent > CHUNK_SIZE) ? CHUNK_SIZE : (len - sent);
         size_t written = client.write(data + sent, toSend);
         if (written > 0) {
             sent += written;
+            stallCount = 0;
         } else {
-            delay(2);
+            // Brief back-off only when TCP window is full
+            stallCount++;
+            if (stallCount > 40) return false;
+            delay(1);
         }
         yield();
     }
@@ -748,10 +876,10 @@ void AmelTechTeachableMachine::handleApiCapture() {
 
     if (_flashEnabled) {
         setFlashOutput(true);
-        delay(65);
+        delay(70);   // Slightly longer settle for more even illumination
     }
 
-    // Flush 1 stale DMA buffer so every frame reflects live scene right now
+    // With CAMERA_GRAB_LATEST + fb_count=2, one discard is enough for a live frame
     camera_fb_t* stale = esp_camera_fb_get();
     if (stale) {
         esp_camera_fb_return(stale);
@@ -759,7 +887,7 @@ void AmelTechTeachableMachine::handleApiCapture() {
 
     camera_fb_t* fb = esp_camera_fb_get();
 
-    // Immediately turn off flash PWM (<120ms pulse = ultra-low heat & zero brownout)
+    // Turn flash off immediately (short pulse = low heat, brownout-safe)
     setFlashOutput(false);
 
     if (!fb || fb->len == 0 || fb->format != PIXFORMAT_JPEG) {
@@ -777,10 +905,15 @@ void AmelTechTeachableMachine::handleApiCapture() {
     _server.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
     _server.sendHeader("Pragma", "no-cache");
     _server.sendHeader("Connection", "close");
+    _server.sendHeader("X-Frame-Size", String(fb->len));
     _server.send(200, "image/jpeg", "");
 
-    streamBufferReliable(client, fb->buf, fb->len);
+    bool ok = streamBufferReliable(client, fb->buf, fb->len);
     esp_camera_fb_return(fb);
+
+    if (!ok) {
+        Serial.println(F("[AmelTech TM] Warning: JPEG stream incomplete (client disconnected)."));
+    }
 
     _captureCount++;
     _lastCaptureMs = millis();

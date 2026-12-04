@@ -10,7 +10,7 @@
 #include "esp_camera.h"
 #include "esp_wifi.h"
 
-#define AMELTECH_TM_VERSION "2.0.0"
+#define AMELTECH_TM_VERSION "2.1.1"
 
 // AI Thinker ESP32-CAM Hardware Pin Mapping
 #ifndef AMELTECH_PWDN_GPIO_NUM
