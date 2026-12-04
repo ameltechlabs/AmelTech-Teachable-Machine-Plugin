@@ -73,7 +73,7 @@ v2.1.0 adds software brownout protection during boot, but good hardware power is
 After a successful boot, the Serial Monitor prints the **best URL** first:
 
 ```text
->>> OPEN THIS IN BROWSER: http://192.168.1.42/teachablemachine.plugin
+>>> OPEN THIS IN BROWSER: http://IP/teachablemachine.plugin
 ```
 
 | Access method | URL | Notes |
